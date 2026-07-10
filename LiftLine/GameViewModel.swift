@@ -23,6 +23,16 @@ final class GameViewModel {
         engine = SimulationEngine(configuration: configuration)
     }
 
+    init(
+        configuration: GameConfiguration,
+        randomSource: any RandomSource
+    ) {
+        engine = SimulationEngine(
+            configuration: configuration,
+            randomSource: randomSource
+        )
+    }
+
     func send(_ command: PlayerCommand) {
         lastResult = engine.apply(command)
     }
@@ -33,5 +43,13 @@ final class GameViewModel {
 
     func spawnDebugDownwardPassenger() {
         lastResult = engine.spawnDebugDownwardPassenger()
+    }
+
+    func advanceSimulation(by deltaTime: Double) {
+        engine.advance(by: deltaTime)
+    }
+
+    func togglePause() {
+        send(gameState.isPaused ? .resumeSimulation : .pauseSimulation)
     }
 }

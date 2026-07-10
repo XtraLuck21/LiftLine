@@ -8,6 +8,8 @@ enum PlayerCommand: Equatable {
     case moveDown
     case openDoor
     case closeDoor
+    case pauseSimulation
+    case resumeSimulation
 }
 
 enum CommandRejectionReason: Equatable {
@@ -19,6 +21,8 @@ enum CommandRejectionReason: Equatable {
     case doorAlreadyClosed
     case invalidPassengerFloor
     case passengerOriginMatchesDestination
+    case simulationPaused
+    case simulationAlreadyRunning
 }
 
 enum SimulationResult: Equatable {
@@ -28,9 +32,34 @@ enum SimulationResult: Equatable {
 
 struct SimulationEngine {
     private(set) var state: GameState
+    private let configuration: GameConfiguration
+    private var randomSource: any RandomSource
 
     init(configuration: GameConfiguration = .standard) {
-        state = GameState(configuration: configuration)
+        self.init(
+            configuration: configuration,
+            randomSource: SystemRandomSource()
+        )
+    }
+
+    init(
+        configuration: GameConfiguration,
+        randomSource: any RandomSource
+    ) {
+        var randomSource = randomSource
+        let firstSpawnInterval = randomSource.nextDouble(
+            in: (
+                configuration.minimumPassengerSpawnInterval
+                    ... configuration.maximumPassengerSpawnInterval
+            )
+        )
+
+        self.configuration = configuration
+        self.randomSource = randomSource
+        self.state = GameState(
+            configuration: configuration,
+            timeUntilNextPassengerSpawn: firstSpawnInterval
+        )
     }
 
     mutating func spawnDebugPassenger() -> SimulationResult {
@@ -51,6 +80,9 @@ struct SimulationEngine {
         originFloor: Int,
         destinationFloor: Int
     ) -> SimulationResult {
+        guard !state.isPaused else {
+            return .rejected(.simulationPaused)
+        }
         guard state.building.contains(originFloor),
               state.building.contains(destinationFloor) else {
             return .rejected(.invalidPassengerFloor)
@@ -59,17 +91,23 @@ struct SimulationEngine {
             return .rejected(.passengerOriginMatchesDestination)
         }
 
-        let passenger = Passenger(
-            id: state.nextPassengerID,
+        insertPassenger(
             originFloor: originFloor,
             destinationFloor: destinationFloor
         )
-        state.nextPassengerID += 1
-        state.passengers.append(passenger)
         return .accepted(state)
     }
 
     mutating func apply(_ command: PlayerCommand) -> SimulationResult {
+        if state.isPaused {
+            guard command == .resumeSimulation else {
+                return .rejected(.simulationPaused)
+            }
+
+            state.simulationRunState = .running
+            return .accepted(state)
+        }
+
         switch command {
         case .moveUp:
             guard state.elevator.doorState == .closed else {
@@ -116,7 +154,92 @@ struct SimulationEngine {
             state.elevator.doorState = .closed
             state.elevator.motionState = .idle
             return .accepted(state)
+
+        case .pauseSimulation:
+            state.simulationRunState = .paused
+            return .accepted(state)
+
+        case .resumeSimulation:
+            return .rejected(.simulationAlreadyRunning)
         }
+    }
+
+    mutating func advance(by deltaTime: Double) {
+        guard !state.isPaused else {
+            return
+        }
+
+        var remainingTime = min(
+            max(deltaTime, 0),
+            configuration.maximumDeltaTime
+        )
+
+        while remainingTime > 0 {
+            let timeToSpawn = state.timeUntilNextPassengerSpawn
+
+            if remainingTime < timeToSpawn {
+                advanceActiveTime(by: remainingTime)
+                state.timeUntilNextPassengerSpawn -= remainingTime
+                remainingTime = 0
+            } else {
+                advanceActiveTime(by: timeToSpawn)
+                remainingTime -= timeToSpawn
+                spawnAutomaticPassenger()
+                state.timeUntilNextPassengerSpawn = nextPassengerSpawnInterval()
+            }
+        }
+    }
+
+    private mutating func insertPassenger(
+        originFloor: Int,
+        destinationFloor: Int
+    ) {
+        let passenger = Passenger(
+            id: state.nextPassengerID,
+            originFloor: originFloor,
+            destinationFloor: destinationFloor
+        )
+        state.nextPassengerID += 1
+        state.passengers.append(passenger)
+    }
+
+    private mutating func advanceActiveTime(by deltaTime: Double) {
+        state.simulationElapsedTime += deltaTime
+
+        for index in state.passengers.indices {
+            guard case .waiting = state.passengers[index].state else {
+                continue
+            }
+            state.passengers[index].waitingTime += deltaTime
+        }
+    }
+
+    private mutating func spawnAutomaticPassenger() {
+        let floorRange = state.building.minimumFloor...state.building.maximumFloor
+        let floorCount = floorRange.count
+        let originFloor = randomSource.nextInt(in: floorRange)
+        let originOffset = originFloor - state.building.minimumFloor
+        let destinationOffsetWithoutOrigin = randomSource.nextInt(
+            in: 0...(floorCount - 2)
+        )
+        let destinationOffset = destinationOffsetWithoutOrigin >= originOffset
+            ? destinationOffsetWithoutOrigin + 1
+            : destinationOffsetWithoutOrigin
+        let destinationFloor = state.building.minimumFloor + destinationOffset
+
+        insertPassenger(
+            originFloor: originFloor,
+            destinationFloor: destinationFloor
+        )
+    }
+
+    private mutating func nextPassengerSpawnInterval() -> Double {
+        randomSource.nextDouble(
+            in: (
+                configuration.minimumPassengerSpawnInterval
+                    ... configuration.maximumPassengerSpawnInterval
+            )
+        )
     }
 
     private mutating func processPassengerFlowAfterOpeningDoor() {

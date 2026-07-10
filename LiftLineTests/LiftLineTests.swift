@@ -8,8 +8,13 @@ import Testing
 
 struct LiftLineTests {
 
-    @Test func initialState() {
-        let engine = SimulationEngine()
+    @Test
+    @MainActor
+    func initialState() {
+        let engine = SimulationEngine(
+            configuration: .standard,
+            randomSource: SequenceRandomSource(doubles: [3])
+        )
 
         #expect(engine.state.building.minimumFloor == 1)
         #expect(engine.state.building.maximumFloor == 8)
@@ -17,6 +22,10 @@ struct LiftLineTests {
         #expect(engine.state.elevator.doorState == .closed)
         #expect(engine.state.elevator.motionState == .idle)
         #expect(engine.state.elevator.capacity == 4)
+        #expect(engine.state.simulationElapsedTime == 0)
+        #expect(engine.state.simulationRunState == .running)
+        #expect(engine.state.timeUntilNextPassengerSpawn == 3)
+        #expect(engine.state.averageCurrentWaitingTime == 0)
     }
 
     @Test func movingFromFloor1ToFloor2() {
@@ -184,6 +193,55 @@ struct LiftLineTests {
         viewModel.send(.moveUp)
 
         #expect(viewModel.lastResult == .rejected(.doorOpen))
+        #expect(viewModel.gameState == stateBefore)
+    }
+
+    @Test
+    @MainActor
+    func viewModelForwardsPauseAndResumeCommands() {
+        let viewModel = GameViewModel()
+
+        viewModel.send(.pauseSimulation)
+        #expect(viewModel.gameState.simulationRunState == .paused)
+        #expect(viewModel.lastResult == .accepted(viewModel.gameState))
+
+        viewModel.send(.resumeSimulation)
+        #expect(viewModel.gameState.simulationRunState == .running)
+        #expect(viewModel.lastResult == .accepted(viewModel.gameState))
+    }
+
+    @Test
+    @MainActor
+    func viewModelAdvancesAutomaticSimulationState() {
+        let configuration = GameConfiguration(
+            minimumPassengerSpawnInterval: 1,
+            maximumPassengerSpawnInterval: 1,
+            maximumDeltaTime: 1
+        )
+        let viewModel = GameViewModel(
+            configuration: configuration,
+            randomSource: SequenceRandomSource(
+                integers: [1, 2],
+                doubles: [1, 1]
+            )
+        )
+
+        viewModel.advanceSimulation(by: 1)
+
+        #expect(viewModel.gameState.simulationElapsedTime == 1)
+        #expect(viewModel.gameState.passengers.count == 1)
+    }
+
+    @Test
+    @MainActor
+    func rejectedViewModelCommandWhilePausedDoesNotMutateState() {
+        let viewModel = GameViewModel()
+        viewModel.send(.pauseSimulation)
+        let stateBefore = viewModel.gameState
+
+        viewModel.send(.moveUp)
+
+        #expect(viewModel.lastResult == .rejected(.simulationPaused))
         #expect(viewModel.gameState == stateBefore)
     }
 }

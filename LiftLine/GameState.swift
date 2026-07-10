@@ -14,6 +14,11 @@ enum ElevatorMotionState: Equatable {
     case movingDown
 }
 
+enum SimulationRunState: Equatable {
+    case running
+    case paused
+}
+
 struct BuildingState: Equatable {
     let minimumFloor: Int
     let maximumFloor: Int
@@ -62,6 +67,13 @@ struct GameState: Equatable {
     var passengers: [Passenger]
     var deliveredPassengerCount: Int
     var nextPassengerID: Passenger.ID
+    var simulationElapsedTime: Double
+    var simulationRunState: SimulationRunState
+    var timeUntilNextPassengerSpawn: Double
+
+    var isPaused: Bool {
+        simulationRunState == .paused
+    }
 
     var waitingPassengerCount: Int {
         passengers.reduce(into: 0) { count, passenger in
@@ -71,7 +83,24 @@ struct GameState: Equatable {
         }
     }
 
-    init(configuration: GameConfiguration = .standard) {
+    var averageCurrentWaitingTime: Double {
+        let waitingTimes = passengers.compactMap { passenger -> Double? in
+            guard case .waiting = passenger.state else {
+                return nil
+            }
+            return passenger.waitingTime
+        }
+
+        guard !waitingTimes.isEmpty else {
+            return 0
+        }
+        return waitingTimes.reduce(0, +) / Double(waitingTimes.count)
+    }
+
+    init(
+        configuration: GameConfiguration = .standard,
+        timeUntilNextPassengerSpawn: Double? = nil
+    ) {
         let building = BuildingState(
             minimumFloor: configuration.minimumFloor,
             maximumFloor: configuration.maximumFloor
@@ -87,6 +116,10 @@ struct GameState: Equatable {
         self.passengers = []
         self.deliveredPassengerCount = 0
         self.nextPassengerID = 1
+        self.simulationElapsedTime = 0
+        self.simulationRunState = .running
+        self.timeUntilNextPassengerSpawn = timeUntilNextPassengerSpawn
+            ?? configuration.minimumPassengerSpawnInterval
     }
 
     func waitingPassengers(at floor: Int) -> [Passenger] {

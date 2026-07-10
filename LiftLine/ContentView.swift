@@ -39,15 +39,46 @@ struct ContentView: View {
                 BuildingView(gameState: viewModel.gameState)
                     .frame(maxHeight: .infinity)
                 ControlPanel(
+                    isPaused: viewModel.gameState.isPaused,
                     onCommand: viewModel.send,
                     onSpawnUpwardPassenger: viewModel.spawnDebugPassenger,
-                    onSpawnDownwardPassenger: viewModel.spawnDebugDownwardPassenger
+                    onSpawnDownwardPassenger: viewModel.spawnDebugDownwardPassenger,
+                    onTogglePause: viewModel.togglePause
                 )
                     .frame(height: controlPanelHeight)
             }
         }
         .background(LiftLinePalette.canvas.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .task {
+            await runSimulationLoop()
+        }
+    }
+
+    @MainActor
+    private func runSimulationLoop() async {
+        let configuration = GameConfiguration.standard
+        let clock = ContinuousClock()
+        let updateInterval = Duration.seconds(
+            1 / configuration.simulationUpdatesPerSecond
+        )
+        var previousUpdate = clock.now
+
+        while !Task.isCancelled {
+            do {
+                try await clock.sleep(for: updateInterval)
+            } catch {
+                return
+            }
+
+            let currentUpdate = clock.now
+            let duration = previousUpdate.duration(to: currentUpdate)
+            previousUpdate = currentUpdate
+            let components = duration.components
+            let deltaTime = Double(components.seconds)
+                + Double(components.attoseconds) / 1_000_000_000_000_000_000
+            viewModel.advanceSimulation(by: deltaTime)
+        }
     }
 }
 
@@ -58,7 +89,7 @@ private struct DashboardHeader: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                HUDMetric(title: "SCORE", value: "1,240")
+                HUDMetric(title: "AVG WAIT", value: averageWaitingTimeText)
                 HUDMetric(
                     title: "DELIVERED",
                     value: "\(gameState.deliveredPassengerCount)"
@@ -88,6 +119,13 @@ private struct DashboardHeader: View {
                     title: "LOAD",
                     value: "\(gameState.elevator.occupancy)/\(gameState.elevator.capacity)",
                     valueColor: LiftLinePalette.text
+                )
+                HUDStatusMetric(
+                    title: "SIM",
+                    value: gameState.isPaused ? "PAUSED" : "RUNNING",
+                    valueColor: gameState.isPaused
+                        ? LiftLinePalette.amber
+                        : LiftLinePalette.teal
                 )
                 HUDStatusMetric(
                     title: "STATUS",
@@ -128,8 +166,19 @@ private struct DashboardHeader: View {
                 return "BAD FLOOR"
             case .passengerOriginMatchesDestination:
                 return "BAD ROUTE"
+            case .simulationPaused:
+                return "PAUSED"
+            case .simulationAlreadyRunning:
+                return "RUNNING"
             }
         }
+    }
+
+    private var averageWaitingTimeText: String {
+        let formattedTime = gameState.averageCurrentWaitingTime.formatted(
+            .number.precision(.fractionLength(1))
+        )
+        return "\(formattedTime)s"
     }
 
     private var statusColor: Color {
@@ -201,6 +250,10 @@ private struct BuildingView: View {
     @Namespace private var elevatorAnimation
 
     var body: some View {
+        let elevatorPassengers = ElevatorPassengerManifest(
+            gameState: gameState
+        ).passengers
+
         GeometryReader { proxy in
             let rowHeight = min(
                 78,
@@ -213,6 +266,7 @@ private struct BuildingView: View {
                         floor: floor,
                         rowHeight: rowHeight,
                         elevator: gameState.elevator,
+                        elevatorPassengers: elevatorPassengers,
                         passengers: gameState.waitingPassengers(at: floor),
                         elevatorAnimation: elevatorAnimation
                     )
@@ -232,6 +286,7 @@ private struct FloorRow: View {
     let floor: Int
     let rowHeight: CGFloat
     let elevator: ElevatorState
+    let elevatorPassengers: [Passenger]
     let passengers: [Passenger]
     let elevatorAnimation: Namespace.ID
 
@@ -255,6 +310,7 @@ private struct FloorRow: View {
                         floor: floor,
                         rowHeight: rowHeight,
                         elevator: elevator,
+                        passengers: elevatorPassengers,
                         elevatorAnimation: elevatorAnimation
                     )
                 }
@@ -319,6 +375,7 @@ private struct ElevatorShaftCell: View {
     let floor: Int
     let rowHeight: CGFloat
     let elevator: ElevatorState
+    let passengers: [Passenger]
     let elevatorAnimation: Namespace.ID
 
     private var isCarFloor: Bool {
@@ -338,7 +395,10 @@ private struct ElevatorShaftCell: View {
                 ElevatorCar(
                     floor: floor,
                     rowHeight: rowHeight,
-                    doorState: elevator.doorState
+                    doorState: elevator.doorState,
+                    passengers: passengers,
+                    occupancy: elevator.occupancy,
+                    capacity: elevator.capacity
                 )
                 .matchedGeometryEffect(id: "elevator-car", in: elevatorAnimation)
             }
@@ -353,24 +413,24 @@ private struct ElevatorCar: View {
     let floor: Int
     let rowHeight: CGFloat
     let doorState: DoorState
+    let passengers: [Passenger]
+    let occupancy: Int
+    let capacity: Int
 
     var body: some View {
         ZStack {
-            LiftLinePalette.canvas
+            RoundedRectangle(cornerRadius: 5)
+                .fill(LiftLinePalette.canvas.opacity(0.62))
 
             HStack(spacing: doorState == .open ? 18 : 1) {
                 Rectangle()
-                    .fill(LiftLinePalette.amber)
+                    .fill(LiftLinePalette.amber.opacity(0.24))
                 Rectangle()
-                    .fill(LiftLinePalette.amber)
+                    .fill(LiftLinePalette.amber.opacity(0.24))
             }
             .padding(3)
 
-            if doorState == .closed {
-                Text("LIFT")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(LiftLinePalette.canvas)
-            }
+            ElevatorPassengerGrid(passengers: passengers)
         }
         .frame(width: 68, height: max(26, min(54, rowHeight * 0.78)))
         .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -379,17 +439,65 @@ private struct ElevatorCar: View {
                 .stroke(LiftLinePalette.text.opacity(0.45), lineWidth: 1)
         }
         .animation(.easeInOut(duration: 0.2), value: doorState)
-        .accessibilityElement(children: .ignore)
+        .animation(.easeInOut(duration: 0.2), value: passengers.map(\.id))
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(
             "Elevator car at floor \(floor), doors \(doorState == .open ? "open" : "closed")"
+        )
+        .accessibilityValue("\(occupancy) of \(capacity) passengers")
+    }
+}
+
+private struct ElevatorPassengerGrid: View {
+    let passengers: [Passenger]
+
+    private let columns = [
+        GridItem(.fixed(26), spacing: 3),
+        GridItem(.fixed(26), spacing: 3)
+    ]
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 2) {
+            ForEach(passengers) { passenger in
+                ElevatorPassengerMarker(passenger: passenger)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .frame(width: 55, height: 24)
+    }
+}
+
+private struct ElevatorPassengerMarker: View {
+    let passenger: Passenger
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Circle()
+                .fill(LiftLinePalette.teal)
+                .frame(width: 7, height: 7)
+                .overlay {
+                    Circle()
+                        .stroke(LiftLinePalette.text, lineWidth: 0.75)
+                }
+
+            Text("\(passenger.destinationFloor)")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(LiftLinePalette.text)
+        }
+        .frame(width: 26, height: 11, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "Passenger going to floor \(passenger.destinationFloor)"
         )
     }
 }
 
 private struct ControlPanel: View {
+    let isPaused: Bool
     let onCommand: (PlayerCommand) -> Void
     let onSpawnUpwardPassenger: () -> Void
     let onSpawnDownwardPassenger: () -> Void
+    let onTogglePause: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
@@ -397,20 +505,30 @@ private struct ControlPanel: View {
                 .fill(LiftLinePalette.line)
                 .frame(height: 1)
 
-            Text("CONTROLS")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(LiftLinePalette.mutedText)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text("CONTROLS")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(LiftLinePalette.mutedText)
+
+                Spacer()
+
+                SimulationToggleButton(
+                    isPaused: isPaused,
+                    action: onTogglePause
+                )
+            }
 
             HStack(spacing: 8) {
                 DebugSpawnButton(
                     title: "SPAWN 1 TO 4",
                     accessibilityLabel: "Spawn passenger from floor 1 to floor 4",
+                    isDisabled: isPaused,
                     action: onSpawnUpwardPassenger
                 )
                 DebugSpawnButton(
                     title: "SPAWN 6 TO 2",
                     accessibilityLabel: "Spawn passenger from floor 6 to floor 2",
+                    isDisabled: isPaused,
                     action: onSpawnDownwardPassenger
                 )
             }
@@ -420,24 +538,28 @@ private struct ControlPanel: View {
                     title: "UP",
                     systemImage: "chevron.up",
                     command: .moveUp,
+                    isDisabled: isPaused,
                     onCommand: onCommand
                 )
                 ControlButton(
                     title: "DOWN",
                     systemImage: "chevron.down",
                     command: .moveDown,
+                    isDisabled: isPaused,
                     onCommand: onCommand
                 )
                 ControlButton(
                     title: "OPEN",
                     systemImage: "arrow.left.and.right",
                     command: .openDoor,
+                    isDisabled: isPaused,
                     onCommand: onCommand
                 )
                 ControlButton(
                     title: "CLOSE",
                     systemImage: "xmark",
                     command: .closeDoor,
+                    isDisabled: isPaused,
                     onCommand: onCommand
                 )
             }
@@ -449,9 +571,36 @@ private struct ControlPanel: View {
     }
 }
 
+private struct SimulationToggleButton: View {
+    let isPaused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(
+                isPaused ? "RESUME" : "PAUSE",
+                systemImage: isPaused ? "play.fill" : "pause.fill"
+            )
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .foregroundStyle(isPaused ? LiftLinePalette.teal : LiftLinePalette.amber)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(LiftLinePalette.canvas)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(LiftLinePalette.line, lineWidth: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isPaused ? "Resume simulation" : "Pause simulation")
+    }
+}
+
 private struct DebugSpawnButton: View {
     let title: String
     let accessibilityLabel: String
+    let isDisabled: Bool
     let action: () -> Void
 
     var body: some View {
@@ -470,6 +619,8 @@ private struct DebugSpawnButton: View {
                 }
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
         .accessibilityLabel(accessibilityLabel)
     }
 }
@@ -478,6 +629,7 @@ private struct ControlButton: View {
     let title: String
     let systemImage: String
     let command: PlayerCommand
+    let isDisabled: Bool
     let onCommand: (PlayerCommand) -> Void
 
     var body: some View {
@@ -502,6 +654,8 @@ private struct ControlButton: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
         .accessibilityLabel(title.capitalized)
     }
 }

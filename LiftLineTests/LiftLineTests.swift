@@ -159,4 +159,31 @@ struct LiftLineTests {
         #expect(engine.apply(.moveUp) == .rejected(.atMaximumFloor))
         #expect(engine.state == topState)
     }
+
+    @Test
+    @MainActor
+    func viewModelForwardsValidCommands() {
+        let viewModel = GameViewModel()
+
+        viewModel.send(.moveUp)
+        #expect(viewModel.gameState.elevator.currentFloor == 2)
+        #expect(viewModel.lastResult == .accepted(viewModel.gameState))
+
+        viewModel.send(.openDoor)
+        #expect(viewModel.gameState.elevator.doorState == .open)
+        #expect(viewModel.lastResult == .accepted(viewModel.gameState))
+    }
+
+    @Test
+    @MainActor
+    func rejectedViewModelCommandDoesNotChangeState() {
+        let viewModel = GameViewModel()
+        viewModel.send(.openDoor)
+        let stateBefore = viewModel.gameState
+
+        viewModel.send(.moveUp)
+
+        #expect(viewModel.lastResult == .rejected(.doorOpen))
+        #expect(viewModel.gameState == stateBefore)
+    }
 }

@@ -25,15 +25,20 @@ private enum LiftLinePalette {
 }
 
 struct ContentView: View {
+    @State private var viewModel = GameViewModel()
+
     var body: some View {
         GeometryReader { proxy in
             let controlPanelHeight = min(190, max(156, proxy.size.height * 0.24))
 
             VStack(spacing: 0) {
-                DashboardHeader()
-                BuildingView()
+                DashboardHeader(
+                    gameState: viewModel.gameState,
+                    lastResult: viewModel.lastResult
+                )
+                BuildingView(elevator: viewModel.gameState.elevator)
                     .frame(maxHeight: .infinity)
-                ControlPanel()
+                ControlPanel(onCommand: viewModel.send)
                     .frame(height: controlPanelHeight)
             }
         }
@@ -43,16 +48,82 @@ struct ContentView: View {
 }
 
 private struct DashboardHeader: View {
+    let gameState: GameState
+    let lastResult: SimulationResult?
+
     var body: some View {
-        HStack(spacing: 10) {
-            HUDMetric(title: "SCORE", value: "1,240")
-            HUDMetric(title: "DELIVERED", value: "6")
-            HUDMetric(title: "WAITING", value: "4")
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                HUDMetric(title: "SCORE", value: "1,240")
+                HUDMetric(title: "DELIVERED", value: "6")
+                HUDMetric(title: "WAITING", value: "4")
+            }
+
+            Rectangle()
+                .fill(LiftLinePalette.line)
+                .frame(height: 1)
+
+            HStack(spacing: 10) {
+                HUDStatusMetric(
+                    title: "FLOOR",
+                    value: "\(gameState.elevator.currentFloor)",
+                    valueColor: LiftLinePalette.text
+                )
+                HUDStatusMetric(
+                    title: "DOORS",
+                    value: gameState.elevator.doorState == .open ? "OPEN" : "CLOSED",
+                    valueColor: LiftLinePalette.teal
+                )
+                HUDStatusMetric(
+                    title: "STATUS",
+                    value: statusText,
+                    valueColor: statusColor
+                )
+            }
         }
         .padding(.horizontal, LiftLineLayout.horizontalPadding)
         .padding(.top, 12)
         .padding(.bottom, 14)
         .background(LiftLinePalette.panel)
+    }
+
+    private var statusText: String {
+        guard let lastResult else {
+            return "READY"
+        }
+
+        switch lastResult {
+        case .accepted(_):
+            return "OK"
+        case .rejected(let reason):
+            switch reason {
+            case .atMinimumFloor:
+                return "AT BOTTOM"
+            case .atMaximumFloor:
+                return "AT TOP"
+            case .doorOpen:
+                return "CLOSE DOOR"
+            case .elevatorNotAlignedWithValidFloor:
+                return "NOT ALIGNED"
+            case .doorAlreadyOpen:
+                return "ALREADY OPEN"
+            case .doorAlreadyClosed:
+                return "ALREADY CLOSED"
+            }
+        }
+    }
+
+    private var statusColor: Color {
+        guard let lastResult else {
+            return LiftLinePalette.mutedText
+        }
+
+        switch lastResult {
+        case .accepted(_):
+            return LiftLinePalette.teal
+        case .rejected(_):
+            return LiftLinePalette.amber
+        }
     }
 }
 
@@ -72,6 +143,32 @@ private struct HUDMetric: View {
                 .font(.system(size: 22, weight: .bold, design: .rounded))
                 .foregroundStyle(LiftLinePalette.text)
                 .contentTransition(.identity)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title.capitalized): \(value)")
+    }
+}
+
+private struct HUDStatusMetric: View {
+    let title: String
+    let value: String
+    let valueColor: Color
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(LiftLinePalette.mutedText)
+
+            Text(value)
+                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .contentTransition(.numericText())
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
@@ -80,6 +177,10 @@ private struct HUDMetric: View {
 }
 
 private struct BuildingView: View {
+    let elevator: ElevatorState
+
+    @Namespace private var elevatorAnimation
+
     var body: some View {
         GeometryReader { proxy in
             let rowHeight = min(
@@ -89,11 +190,17 @@ private struct BuildingView: View {
 
             VStack(spacing: 0) {
                 ForEach(LiftLineLayout.floorNumbers, id: \.self) { floor in
-                    FloorRow(floor: floor, rowHeight: rowHeight)
+                    FloorRow(
+                        floor: floor,
+                        rowHeight: rowHeight,
+                        elevator: elevator,
+                        elevatorAnimation: elevatorAnimation
+                    )
                 }
             }
             .padding(.horizontal, LiftLineLayout.horizontalPadding)
             .padding(.vertical, 4)
+            .animation(.easeInOut(duration: 0.35), value: elevator.currentFloor)
         }
     }
 }
@@ -101,6 +208,8 @@ private struct BuildingView: View {
 private struct FloorRow: View {
     let floor: Int
     let rowHeight: CGFloat
+    let elevator: ElevatorState
+    let elevatorAnimation: Namespace.ID
 
     var body: some View {
         HStack(spacing: 10) {
@@ -117,7 +226,12 @@ private struct FloorRow: View {
                 HStack(spacing: 8) {
                     FloorPassengers(floor: floor)
                     Spacer(minLength: 4)
-                    ElevatorShaftCell(isCarFloor: floor == 1, rowHeight: rowHeight)
+                    ElevatorShaftCell(
+                        floor: floor,
+                        rowHeight: rowHeight,
+                        elevator: elevator,
+                        elevatorAnimation: elevatorAnimation
+                    )
                 }
             }
         }
@@ -177,8 +291,14 @@ private struct PassengerMarker: View {
 }
 
 private struct ElevatorShaftCell: View {
-    let isCarFloor: Bool
+    let floor: Int
     let rowHeight: CGFloat
+    let elevator: ElevatorState
+    let elevatorAnimation: Namespace.ID
+
+    private var isCarFloor: Bool {
+        floor == elevator.currentFloor
+    }
 
     var body: some View {
         ZStack {
@@ -190,40 +310,60 @@ private struct ElevatorShaftCell: View {
                 }
 
             if isCarFloor {
-                ElevatorCar(rowHeight: rowHeight)
+                ElevatorCar(
+                    floor: floor,
+                    rowHeight: rowHeight,
+                    doorState: elevator.doorState
+                )
+                .matchedGeometryEffect(id: "elevator-car", in: elevatorAnimation)
             }
         }
         .frame(width: LiftLineLayout.shaftWidth, height: rowHeight - 2)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(isCarFloor ? "Elevator car at floor 1" : "Elevator shaft")
+        .accessibilityLabel(isCarFloor ? "Elevator car at floor \(floor)" : "Elevator shaft")
     }
 }
 
 private struct ElevatorCar: View {
+    let floor: Int
     let rowHeight: CGFloat
+    let doorState: DoorState
 
     var body: some View {
-        VStack(spacing: 2) {
-            Text("LIFT")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-            Rectangle()
-                .fill(LiftLinePalette.canvas.opacity(0.75))
-                .frame(height: 2)
+        ZStack {
+            LiftLinePalette.canvas
+
+            HStack(spacing: doorState == .open ? 18 : 1) {
+                Rectangle()
+                    .fill(LiftLinePalette.amber)
+                Rectangle()
+                    .fill(LiftLinePalette.amber)
+            }
+            .padding(3)
+
+            if doorState == .closed {
+                Text("LIFT")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(LiftLinePalette.canvas)
+            }
         }
-        .foregroundStyle(LiftLinePalette.canvas)
         .frame(width: 68, height: max(26, min(54, rowHeight * 0.78)))
-        .background(LiftLinePalette.amber)
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .overlay {
             RoundedRectangle(cornerRadius: 5)
                 .stroke(LiftLinePalette.text.opacity(0.45), lineWidth: 1)
         }
+        .animation(.easeInOut(duration: 0.2), value: doorState)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Elevator car at floor 1")
+        .accessibilityLabel(
+            "Elevator car at floor \(floor), doors \(doorState == .open ? "open" : "closed")"
+        )
     }
 }
 
 private struct ControlPanel: View {
+    let onCommand: (PlayerCommand) -> Void
+
     var body: some View {
         VStack(spacing: 10) {
             Rectangle()
@@ -235,10 +375,30 @@ private struct ControlPanel: View {
                 .foregroundStyle(LiftLinePalette.mutedText)
 
             HStack(spacing: 8) {
-                ControlButton(title: "UP", systemImage: "chevron.up")
-                ControlButton(title: "DOWN", systemImage: "chevron.down")
-                ControlButton(title: "OPEN", systemImage: "arrow.left.and.right")
-                ControlButton(title: "CLOSE", systemImage: "xmark")
+                ControlButton(
+                    title: "UP",
+                    systemImage: "chevron.up",
+                    command: .moveUp,
+                    onCommand: onCommand
+                )
+                ControlButton(
+                    title: "DOWN",
+                    systemImage: "chevron.down",
+                    command: .moveDown,
+                    onCommand: onCommand
+                )
+                ControlButton(
+                    title: "OPEN",
+                    systemImage: "arrow.left.and.right",
+                    command: .openDoor,
+                    onCommand: onCommand
+                )
+                ControlButton(
+                    title: "CLOSE",
+                    systemImage: "xmark",
+                    command: .closeDoor,
+                    onCommand: onCommand
+                )
             }
         }
         .padding(.horizontal, LiftLineLayout.horizontalPadding)
@@ -251,9 +411,13 @@ private struct ControlPanel: View {
 private struct ControlButton: View {
     let title: String
     let systemImage: String
+    let command: PlayerCommand
+    let onCommand: (PlayerCommand) -> Void
 
     var body: some View {
-        Button(action: {}) {
+        Button {
+            onCommand(command)
+        } label: {
             VStack(spacing: 6) {
                 Image(systemName: systemImage)
                     .font(.system(size: 17, weight: .bold))

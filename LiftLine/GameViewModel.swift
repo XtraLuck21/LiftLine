@@ -26,4 +26,12 @@ final class GameViewModel {
     func send(_ command: PlayerCommand) {
         lastResult = engine.apply(command)
     }
+
+    func spawnDebugPassenger() {
+        lastResult = engine.spawnDebugPassenger()
+    }
+
+    func spawnDebugDownwardPassenger() {
+        lastResult = engine.spawnDebugDownwardPassenger()
+    }
 }

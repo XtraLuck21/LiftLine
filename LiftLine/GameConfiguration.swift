@@ -12,6 +12,10 @@ struct GameConfiguration: Equatable {
     let elevatorCapacity: Int
 
     static let standard = GameConfiguration()
+    static let debugPassengerOriginFloor = 1
+    static let debugPassengerDestinationFloor = 4
+    static let debugDownwardPassengerOriginFloor = 6
+    static let debugDownwardPassengerDestinationFloor = 2
 
     init(
         minimumFloor: Int = 1,

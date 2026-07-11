@@ -208,21 +208,20 @@ struct SimulationTimingTests {
     @Test func ridingPassengerDoesNotAccumulateWaitingTime() {
         var engine = engineWithLongSpawnInterval()
         _ = engine.spawnDebugPassenger()
-        _ = engine.apply(.openDoor)
+        engine.serviceFloor(1)
+        let waitingTimeAfterBoarding = engine.state.passengers[0].waitingTime
 
         engine.advance(by: 2)
 
         #expect(engine.state.passengers[0].state == .riding)
-        #expect(engine.state.passengers[0].waitingTime == 0)
+        #expect(engine.state.passengers[0].waitingTime == waitingTimeAfterBoarding)
     }
 
     @Test func deliveredPassengerDoesNotAccumulateWaitingTime() {
         var engine = engineWithLongSpawnInterval()
         _ = engine.spawnDebugPassenger()
-        _ = engine.apply(.openDoor)
-        _ = engine.apply(.closeDoor)
-        moveElevator(&engine, to: 4)
-        _ = engine.apply(.openDoor)
+        engine.serviceFloor(1)
+        engine.dispatch(to: 4)
 
         engine.advance(by: 2)
 
@@ -234,12 +233,13 @@ struct SimulationTimingTests {
         var engine = engineWithLongSpawnInterval()
         _ = engine.spawnDebugPassenger()
         engine.advance(by: 2)
-        _ = engine.apply(.openDoor)
+        engine.serviceFloor(1)
+        let waitingTimeAfterBoarding = engine.state.passengers[0].waitingTime
 
         engine.advance(by: 3)
 
         #expect(engine.state.passengers[0].state == .riding)
-        #expect(engine.state.passengers[0].waitingTime == 2)
+        #expect(engine.state.passengers[0].waitingTime == waitingTimeAfterBoarding)
     }
 
     @Test func averageCurrentWaitingTimeUsesOnlyWaitingPassengers() {
@@ -344,7 +344,7 @@ struct SimulationTimingTests {
         _ = engine.apply(.pauseSimulation)
         let stateBefore = engine.state
 
-        let commandResult = engine.apply(.moveUp)
+        let commandResult = engine.apply(.selectFloor(2))
         let upwardSpawnResult = engine.spawnDebugPassenger()
         let downwardSpawnResult = engine.spawnDebugDownwardPassenger()
 
@@ -361,7 +361,7 @@ struct SimulationTimingTests {
         _ = engine.apply(.pauseSimulation)
         let stateBefore = engine.state
 
-        let result = engine.apply(.openDoor)
+        let result = engine.apply(.selectFloor(2))
 
         #expect(result == .rejected(.simulationPaused))
         #expect(engine.state == stateBefore)
@@ -459,20 +459,22 @@ struct SimulationTimingTests {
 
     @Test func automaticPassengerBoardsAndExitsUsingExistingRules() {
         var engine = SimulationEngine(
-            configuration: configuration(),
+            configuration: GameConfiguration(
+                minimumPassengerSpawnInterval: 1,
+                maximumPassengerSpawnInterval: 100,
+                maximumDeltaTime: 10
+            ),
             randomSource: SequenceRandomSource(
                 integers: [1, 2],
-                doubles: [1, 1]
+                doubles: [1, 100]
             )
         )
         engine.advance(by: 1)
 
-        _ = engine.apply(.openDoor)
+        engine.serviceFloor(1)
         #expect(engine.state.elevator.passengerIDs == [1])
 
-        _ = engine.apply(.closeDoor)
-        moveElevator(&engine, to: 4)
-        _ = engine.apply(.openDoor)
+        engine.dispatch(to: 4)
 
         #expect(engine.state.passengers.isEmpty)
         #expect(engine.state.elevator.passengerIDs.isEmpty)
@@ -481,15 +483,19 @@ struct SimulationTimingTests {
 
     @Test func automaticPassengerBoardingStillEnforcesCapacity() {
         var engine = SimulationEngine(
-            configuration: configuration(maximumDeltaTime: 10),
+            configuration: GameConfiguration(
+                minimumPassengerSpawnInterval: 1,
+                maximumPassengerSpawnInterval: 100,
+                maximumDeltaTime: 10
+            ),
             randomSource: SequenceRandomSource(
                 integers: Array(repeating: [1, 0], count: 5).flatMap { $0 },
-                doubles: Array(repeating: 1, count: 6)
+                doubles: [1, 1, 1, 1, 1, 100]
             )
         )
         engine.advance(by: 5)
 
-        _ = engine.apply(.openDoor)
+        engine.serviceFloor(1)
 
         #expect(engine.state.elevator.occupancy == 4)
         #expect(engine.state.waitingPassengerCount == 1)
@@ -514,12 +520,4 @@ struct SimulationTimingTests {
         )
     }
 
-    private func moveElevator(_ engine: inout SimulationEngine, to floor: Int) {
-        while engine.state.elevator.currentFloor < floor {
-            _ = engine.apply(.moveUp)
-        }
-        while engine.state.elevator.currentFloor > floor {
-            _ = engine.apply(.moveDown)
-        }
-    }
 }

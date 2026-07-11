@@ -4,21 +4,15 @@
 //
 
 enum PlayerCommand: Equatable {
-    case moveUp
-    case moveDown
-    case openDoor
-    case closeDoor
+    case selectFloor(Int)
     case pauseSimulation
     case resumeSimulation
 }
 
 enum CommandRejectionReason: Equatable {
-    case atMinimumFloor
-    case atMaximumFloor
-    case doorOpen
-    case elevatorNotAlignedWithValidFloor
-    case doorAlreadyOpen
-    case doorAlreadyClosed
+    case invalidDestinationFloor
+    case destinationIsCurrentFloor
+    case elevatorBusy
     case invalidPassengerFloor
     case passengerOriginMatchesDestination
     case simulationPaused
@@ -109,51 +103,8 @@ struct SimulationEngine {
         }
 
         switch command {
-        case .moveUp:
-            guard state.elevator.doorState == .closed else {
-                return .rejected(.doorOpen)
-            }
-            guard state.building.contains(state.elevator.currentFloor + 1) else {
-                return .rejected(.atMaximumFloor)
-            }
-
-            state.elevator.currentFloor += 1
-            state.elevator.motionState = .idle
-            return .accepted(state)
-
-        case .moveDown:
-            guard state.elevator.doorState == .closed else {
-                return .rejected(.doorOpen)
-            }
-            guard state.building.contains(state.elevator.currentFloor - 1) else {
-                return .rejected(.atMinimumFloor)
-            }
-
-            state.elevator.currentFloor -= 1
-            state.elevator.motionState = .idle
-            return .accepted(state)
-
-        case .openDoor:
-            guard state.elevator.doorState == .closed else {
-                return .rejected(.doorAlreadyOpen)
-            }
-            guard state.building.contains(state.elevator.currentFloor) else {
-                return .rejected(.elevatorNotAlignedWithValidFloor)
-            }
-
-            state.elevator.doorState = .open
-            state.elevator.motionState = .idle
-            processPassengerFlowAfterOpeningDoor()
-            return .accepted(state)
-
-        case .closeDoor:
-            guard state.elevator.doorState == .open else {
-                return .rejected(.doorAlreadyClosed)
-            }
-
-            state.elevator.doorState = .closed
-            state.elevator.motionState = .idle
-            return .accepted(state)
+        case .selectFloor(let floor):
+            return requestDestination(floor)
 
         case .pauseSimulation:
             state.simulationRunState = .paused
@@ -176,18 +127,59 @@ struct SimulationEngine {
 
         while remainingTime > 0 {
             let timeToSpawn = state.timeUntilNextPassengerSpawn
+            let timeToElevatorTransition =
+                state.elevator.timeUntilNextTransition
+                ?? .greatestFiniteMagnitude
+            let elapsedTime = min(
+                remainingTime,
+                timeToSpawn,
+                timeToElevatorTransition
+            )
 
-            if remainingTime < timeToSpawn {
-                advanceActiveTime(by: remainingTime)
-                state.timeUntilNextPassengerSpawn -= remainingTime
-                remainingTime = 0
-            } else {
-                advanceActiveTime(by: timeToSpawn)
-                remainingTime -= timeToSpawn
+            advanceActiveTime(by: elapsedTime)
+            state.timeUntilNextPassengerSpawn = max(
+                0,
+                state.timeUntilNextPassengerSpawn - elapsedTime
+            )
+            if let transitionTime = state.elevator.timeUntilNextTransition {
+                state.elevator.timeUntilNextTransition = max(
+                    0,
+                    transitionTime - elapsedTime
+                )
+            }
+            remainingTime -= elapsedTime
+
+            if state.timeUntilNextPassengerSpawn == 0 {
                 spawnAutomaticPassenger()
                 state.timeUntilNextPassengerSpawn = nextPassengerSpawnInterval()
             }
+
+            if state.elevator.timeUntilNextTransition == 0 {
+                completeElevatorTransition()
+            }
         }
+    }
+
+    private mutating func requestDestination(_ floor: Int) -> SimulationResult {
+        guard state.elevator.motionState == .idle,
+              state.elevator.targetFloor == nil,
+              state.elevator.doorState == .closed else {
+            return .rejected(.elevatorBusy)
+        }
+        guard state.building.contains(floor) else {
+            return .rejected(.invalidDestinationFloor)
+        }
+        guard floor != state.elevator.currentFloor else {
+            return .rejected(.destinationIsCurrentFloor)
+        }
+
+        state.elevator.targetFloor = floor
+        state.elevator.motionState = floor > state.elevator.currentFloor
+            ? .movingUp
+            : .movingDown
+        state.elevator.timeUntilNextTransition =
+            configuration.elevatorMovementDurationPerFloor
+        return .accepted(state)
     }
 
     private mutating func insertPassenger(
@@ -212,6 +204,50 @@ struct SimulationEngine {
             }
             state.passengers[index].waitingTime += deltaTime
         }
+    }
+
+    private mutating func completeElevatorTransition() {
+        switch state.elevator.motionState {
+        case .movingUp:
+            state.elevator.currentFloor += 1
+            continueMovementOrStartOpening()
+
+        case .movingDown:
+            state.elevator.currentFloor -= 1
+            continueMovementOrStartOpening()
+
+        case .openingDoor:
+            state.elevator.doorState = .open
+            state.elevator.motionState = .doorOpen
+            processPassengerFlowAfterOpeningDoor()
+            state.elevator.timeUntilNextTransition = configuration.doorOpenDuration
+
+        case .doorOpen:
+            state.elevator.doorState = .closing
+            state.elevator.motionState = .closingDoor
+            state.elevator.timeUntilNextTransition = configuration.doorClosingDuration
+
+        case .closingDoor:
+            state.elevator.doorState = .closed
+            state.elevator.motionState = .idle
+            state.elevator.targetFloor = nil
+            state.elevator.timeUntilNextTransition = nil
+
+        case .idle:
+            state.elevator.timeUntilNextTransition = nil
+        }
+    }
+
+    private mutating func continueMovementOrStartOpening() {
+        guard state.elevator.currentFloor == state.elevator.targetFloor else {
+            state.elevator.timeUntilNextTransition =
+                configuration.elevatorMovementDurationPerFloor
+            return
+        }
+
+        state.elevator.doorState = .opening
+        state.elevator.motionState = .openingDoor
+        state.elevator.timeUntilNextTransition = configuration.doorOpeningDuration
     }
 
     private mutating func spawnAutomaticPassenger() {

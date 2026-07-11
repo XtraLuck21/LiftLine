@@ -37,6 +37,10 @@ final class GameViewModel {
         lastResult = engine.apply(command)
     }
 
+    func selectFloor(_ floor: Int) {
+        send(.selectFloor(floor))
+    }
+
     func spawnDebugPassenger() {
         lastResult = engine.spawnDebugPassenger()
     }

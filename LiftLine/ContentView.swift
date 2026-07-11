@@ -29,18 +29,18 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let controlPanelHeight = min(190, max(156, proxy.size.height * 0.24))
+            let controlPanelHeight = min(210, max(190, proxy.size.height * 0.27))
 
             VStack(spacing: 0) {
                 DashboardHeader(
-                    gameState: viewModel.gameState,
-                    lastResult: viewModel.lastResult
+                    gameState: viewModel.gameState
                 )
                 BuildingView(gameState: viewModel.gameState)
                     .frame(maxHeight: .infinity)
                 ControlPanel(
+                    elevator: viewModel.gameState.elevator,
                     isPaused: viewModel.gameState.isPaused,
-                    onCommand: viewModel.send,
+                    onSelectFloor: viewModel.selectFloor,
                     onSpawnUpwardPassenger: viewModel.spawnDebugPassenger,
                     onSpawnDownwardPassenger: viewModel.spawnDebugDownwardPassenger,
                     onTogglePause: viewModel.togglePause
@@ -84,7 +84,6 @@ struct ContentView: View {
 
 private struct DashboardHeader: View {
     let gameState: GameState
-    let lastResult: SimulationResult?
 
     var body: some View {
         VStack(spacing: 10) {
@@ -111,9 +110,9 @@ private struct DashboardHeader: View {
                     valueColor: LiftLinePalette.text
                 )
                 HUDStatusMetric(
-                    title: "DOORS",
-                    value: gameState.elevator.doorState == .open ? "OPEN" : "CLOSED",
-                    valueColor: LiftLinePalette.teal
+                    title: "TARGET",
+                    value: gameState.elevator.targetFloor.map(String.init) ?? "-",
+                    valueColor: LiftLinePalette.amber
                 )
                 HUDStatusMetric(
                     title: "LOAD",
@@ -141,36 +140,19 @@ private struct DashboardHeader: View {
     }
 
     private var statusText: String {
-        guard let lastResult else {
-            return "READY"
-        }
-
-        switch lastResult {
-        case .accepted(_):
-            return "OK"
-        case .rejected(let reason):
-            switch reason {
-            case .atMinimumFloor:
-                return "AT BOTTOM"
-            case .atMaximumFloor:
-                return "AT TOP"
-            case .doorOpen:
-                return "CLOSE DOOR"
-            case .elevatorNotAlignedWithValidFloor:
-                return "NOT ALIGNED"
-            case .doorAlreadyOpen:
-                return "ALREADY OPEN"
-            case .doorAlreadyClosed:
-                return "ALREADY CLOSED"
-            case .invalidPassengerFloor:
-                return "BAD FLOOR"
-            case .passengerOriginMatchesDestination:
-                return "BAD ROUTE"
-            case .simulationPaused:
-                return "PAUSED"
-            case .simulationAlreadyRunning:
-                return "RUNNING"
-            }
+        switch gameState.elevator.motionState {
+        case .idle:
+            return "IDLE"
+        case .movingUp:
+            return "MOVING UP"
+        case .movingDown:
+            return "MOVING DOWN"
+        case .openingDoor:
+            return "OPENING"
+        case .doorOpen:
+            return "OPEN"
+        case .closingDoor:
+            return "CLOSING"
         }
     }
 
@@ -182,14 +164,12 @@ private struct DashboardHeader: View {
     }
 
     private var statusColor: Color {
-        guard let lastResult else {
+        switch gameState.elevator.motionState {
+        case .idle:
             return LiftLinePalette.mutedText
-        }
-
-        switch lastResult {
-        case .accepted(_):
+        case .doorOpen:
             return LiftLinePalette.teal
-        case .rejected(_):
+        case .movingUp, .movingDown, .openingDoor, .closingDoor:
             return LiftLinePalette.amber
         }
     }
@@ -422,7 +402,7 @@ private struct ElevatorCar: View {
             RoundedRectangle(cornerRadius: 5)
                 .fill(LiftLinePalette.canvas.opacity(0.62))
 
-            HStack(spacing: doorState == .open ? 18 : 1) {
+            HStack(spacing: doorState.isVisuallyOpen ? 18 : 1) {
                 Rectangle()
                     .fill(LiftLinePalette.amber.opacity(0.24))
                 Rectangle()
@@ -438,11 +418,11 @@ private struct ElevatorCar: View {
             RoundedRectangle(cornerRadius: 5)
                 .stroke(LiftLinePalette.text.opacity(0.45), lineWidth: 1)
         }
-        .animation(.easeInOut(duration: 0.2), value: doorState)
+        .animation(.linear(duration: 1), value: doorState)
         .animation(.easeInOut(duration: 0.2), value: passengers.map(\.id))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
-            "Elevator car at floor \(floor), doors \(doorState == .open ? "open" : "closed")"
+            "Elevator car at floor \(floor), doors \(doorState.accessibilityDescription)"
         )
         .accessibilityValue("\(occupancy) of \(capacity) passengers")
     }
@@ -493,8 +473,9 @@ private struct ElevatorPassengerMarker: View {
 }
 
 private struct ControlPanel: View {
+    let elevator: ElevatorState
     let isPaused: Bool
-    let onCommand: (PlayerCommand) -> Void
+    let onSelectFloor: (Int) -> Void
     let onSpawnUpwardPassenger: () -> Void
     let onSpawnDownwardPassenger: () -> Void
     let onTogglePause: () -> Void
@@ -506,18 +487,18 @@ private struct ControlPanel: View {
                 .frame(height: 1)
 
             HStack {
-                Text("CONTROLS")
+                Text("SELECT FLOOR")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(LiftLinePalette.mutedText)
 
                 Spacer()
 
-                SimulationToggleButton(
-                    isPaused: isPaused,
-                    action: onTogglePause
-                )
+#if DEBUG
+                SimulationToggleButton(isPaused: isPaused, action: onTogglePause)
+#endif
             }
 
+#if DEBUG
             HStack(spacing: 8) {
                 DebugSpawnButton(
                     title: "SPAWN 1 TO 4",
@@ -532,37 +513,12 @@ private struct ControlPanel: View {
                     action: onSpawnDownwardPassenger
                 )
             }
+#endif
 
-            HStack(spacing: 8) {
-                ControlButton(
-                    title: "UP",
-                    systemImage: "chevron.up",
-                    command: .moveUp,
-                    isDisabled: isPaused,
-                    onCommand: onCommand
-                )
-                ControlButton(
-                    title: "DOWN",
-                    systemImage: "chevron.down",
-                    command: .moveDown,
-                    isDisabled: isPaused,
-                    onCommand: onCommand
-                )
-                ControlButton(
-                    title: "OPEN",
-                    systemImage: "arrow.left.and.right",
-                    command: .openDoor,
-                    isDisabled: isPaused,
-                    onCommand: onCommand
-                )
-                ControlButton(
-                    title: "CLOSE",
-                    systemImage: "xmark",
-                    command: .closeDoor,
-                    isDisabled: isPaused,
-                    onCommand: onCommand
-                )
-            }
+            FloorSelectionPanel(
+                isDisabled: isPaused || elevator.motionState != .idle,
+                onSelectFloor: onSelectFloor
+            )
         }
         .padding(.horizontal, LiftLineLayout.horizontalPadding)
         .padding(.top, 10)
@@ -625,38 +581,56 @@ private struct DebugSpawnButton: View {
     }
 }
 
-private struct ControlButton: View {
-    let title: String
-    let systemImage: String
-    let command: PlayerCommand
+private struct FloorSelectionPanel: View {
     let isDisabled: Bool
-    let onCommand: (PlayerCommand) -> Void
+    let onSelectFloor: (Int) -> Void
 
     var body: some View {
-        Button {
-            onCommand(command)
-        } label: {
-            VStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 17, weight: .bold))
-                Text(title)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .foregroundStyle(LiftLinePalette.text)
-            .frame(maxWidth: .infinity, minHeight: 68)
-            .background(LiftLinePalette.canvas)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay {
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(LiftLinePalette.line, lineWidth: 1)
+        VStack(spacing: 8) {
+            ForEach([Array(1...4), Array(5...8)], id: \.self) { floors in
+                HStack(spacing: 8) {
+                    ForEach(floors, id: \.self) { floor in
+                        Button {
+                            onSelectFloor(floor)
+                        } label: {
+                            Text("\(floor)")
+                                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                                .foregroundStyle(LiftLinePalette.text)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(LiftLinePalette.canvas)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(LiftLinePalette.line, lineWidth: 1)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isDisabled)
+                        .opacity(isDisabled ? 0.45 : 1)
+                        .accessibilityLabel("Select floor \(floor)")
+                    }
+                }
             }
         }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
-        .accessibilityLabel(title.capitalized)
+    }
+}
+
+private extension DoorState {
+    var isVisuallyOpen: Bool {
+        self == .opening || self == .open
+    }
+
+    var accessibilityDescription: String {
+        switch self {
+        case .closed:
+            return "closed"
+        case .opening:
+            return "opening"
+        case .open:
+            return "open"
+        case .closing:
+            return "closing"
+        }
     }
 }
 

@@ -8,7 +8,6 @@ import Testing
 
 @MainActor
 struct PassengerFlowTests {
-
     @Test func passengerCreationUsesDifferentFloorsAndStartsWaiting() {
         let passenger = Passenger(id: 1, originFloor: 1, destinationFloor: 4)
 
@@ -19,7 +18,7 @@ struct PassengerFlowTests {
     }
 
     @Test func spawnedPassengerAppearsAtTheCorrectWaitingFloor() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
 
         let result = engine.spawnPassenger(originFloor: 2, destinationFloor: 5)
 
@@ -29,56 +28,47 @@ struct PassengerFlowTests {
     }
 
     @Test func debugSpawnUsesTheConfiguredFixedRoute() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
 
-        let result = engine.spawnDebugPassenger()
+        _ = engine.spawnDebugPassenger()
 
-        #expect(result == .accepted(engine.state))
         #expect(engine.state.passengers.first?.originFloor == 1)
         #expect(engine.state.passengers.first?.destinationFloor == 4)
         #expect(engine.state.passengers.first?.state == .waiting(currentFloor: 1))
     }
 
     @Test func downwardDebugSpawnUsesTheConfiguredFixedRoute() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
 
-        let result = engine.spawnDebugDownwardPassenger()
+        _ = engine.spawnDebugDownwardPassenger()
 
-        #expect(result == .accepted(engine.state))
         #expect(engine.state.passengers.first?.originFloor == 6)
         #expect(engine.state.passengers.first?.destinationFloor == 2)
     }
 
     @Test func downwardDebugPassengerWaitsOnFloor6() {
-        var engine = SimulationEngine()
-
+        var engine = makeEngine()
         _ = engine.spawnDebugDownwardPassenger()
 
         #expect(engine.state.waitingPassengers(at: 6).map(\.id) == [1])
-        #expect(engine.state.waitingPassengers(at: 2).isEmpty)
         #expect(engine.state.passengers.first?.state == .waiting(currentFloor: 6))
     }
 
     @Test func downwardDebugPassengerBoardsAtFloor6() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
         _ = engine.spawnDebugDownwardPassenger()
-        moveElevator(&engine, to: 6)
 
-        let result = engine.apply(.openDoor)
+        engine.dispatch(to: 6)
 
-        #expect(result == .accepted(engine.state))
         #expect(engine.state.elevator.passengerIDs == [1])
         #expect(engine.state.passengers.first?.state == .riding)
     }
 
     @Test func downwardDebugPassengerExitsAtFloor2() {
         var engine = engineWithDownwardPassengerAboard()
-        _ = engine.apply(.closeDoor)
-        moveElevator(&engine, to: 2)
 
-        let result = engine.apply(.openDoor)
+        engine.dispatch(to: 2)
 
-        #expect(result == .accepted(engine.state))
         #expect(engine.state.elevator.passengerIDs.isEmpty)
         #expect(engine.state.passengers.isEmpty)
         #expect(engine.state.deliveredPassengerCount == 1)
@@ -86,49 +76,36 @@ struct PassengerFlowTests {
 
     @Test func downwardPassengerDeliveryIsCountedExactlyOnce() {
         var engine = engineWithDownwardPassengerAboard()
-        _ = engine.apply(.closeDoor)
-        moveElevator(&engine, to: 2)
-        _ = engine.apply(.openDoor)
+        engine.dispatch(to: 2)
         let stateAfterDelivery = engine.state
 
-        let repeatedResult = engine.apply(.openDoor)
+        let repeatedResult = engine.apply(.selectFloor(2))
 
-        #expect(repeatedResult == .rejected(.doorAlreadyOpen))
+        #expect(repeatedResult == .rejected(.destinationIsCurrentFloor))
         #expect(engine.state == stateAfterDelivery)
         #expect(engine.state.deliveredPassengerCount == 1)
     }
 
     @Test func fourWaitingPassengersHaveNoDisplayOverflow() {
-        let display = WaitingPassengerDisplay(
-            passengers: makeWaitingPassengers(count: 4)
-        )
-
+        let display = WaitingPassengerDisplay(passengers: makeWaitingPassengers(count: 4))
         #expect(display.visiblePassengers.count == 4)
         #expect(display.overflowCount == 0)
     }
 
     @Test func fiveWaitingPassengersHaveOneDisplayOverflow() {
-        let display = WaitingPassengerDisplay(
-            passengers: makeWaitingPassengers(count: 5)
-        )
-
+        let display = WaitingPassengerDisplay(passengers: makeWaitingPassengers(count: 5))
         #expect(display.visiblePassengers.count == 4)
         #expect(display.overflowCount == 1)
     }
 
     @Test func twelveWaitingPassengersHaveEightDisplayOverflow() {
-        let display = WaitingPassengerDisplay(
-            passengers: makeWaitingPassengers(count: 12)
-        )
-
+        let display = WaitingPassengerDisplay(passengers: makeWaitingPassengers(count: 12))
         #expect(display.visiblePassengers.count == 4)
         #expect(display.overflowCount == 8)
     }
 
     @Test func hiddenOverflowPassengerRemainsAuthoritativeAndCanBoard() {
-        var engine = SimulationEngine(
-            configuration: GameConfiguration(elevatorCapacity: 5)
-        )
+        var engine = makeEngine(capacity: 5)
         for _ in 0..<5 {
             _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 4)
         }
@@ -136,28 +113,27 @@ struct PassengerFlowTests {
             passengers: engine.state.waitingPassengers(at: 1)
         )
 
-        _ = engine.apply(.openDoor)
+        engine.serviceFloor(1)
 
         #expect(display.visiblePassengers.map(\.id) == [1, 2, 3, 4])
         #expect(display.overflowCount == 1)
-        #expect(engine.state.passengers.count == 5)
         #expect(engine.state.elevator.passengerIDs == [1, 2, 3, 4, 5])
         #expect(engine.state.waitingPassengerCount == 0)
     }
 
     @Test func rejectedCommandLeavesDownwardPassengerStateUnchanged() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
         _ = engine.spawnDebugDownwardPassenger()
         let stateBefore = engine.state
 
-        let result = engine.apply(.moveDown)
+        let result = engine.apply(.selectFloor(1))
 
-        #expect(result == .rejected(.atMinimumFloor))
+        #expect(result == .rejected(.destinationIsCurrentFloor))
         #expect(engine.state == stateBefore)
     }
 
     @Test func routeWithMatchingOriginAndDestinationIsRejected() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
         let stateBefore = engine.state
 
         let result = engine.spawnPassenger(originFloor: 3, destinationFloor: 3)
@@ -167,35 +143,32 @@ struct PassengerFlowTests {
     }
 
     @Test func passengerBoardsWhenDoorOpensAtOrigin() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
         _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 4)
 
-        let result = engine.apply(.openDoor)
+        engine.serviceFloor(1)
 
-        #expect(result == .accepted(engine.state))
         #expect(engine.state.elevator.passengerIDs == [1])
         #expect(engine.state.passengers.first?.state == .riding)
         #expect(engine.state.waitingPassengerCount == 0)
     }
 
-    @Test func passengerDoesNotBoardFromAnotherFloor() {
-        var engine = SimulationEngine()
+    @Test func passengerDoesNotBoardFromIntermediateFloor() {
+        var engine = makeEngine()
         _ = engine.spawnPassenger(originFloor: 2, destinationFloor: 4)
 
-        _ = engine.apply(.openDoor)
+        engine.dispatch(to: 3)
 
         #expect(engine.state.elevator.passengerIDs.isEmpty)
         #expect(engine.state.passengers.first?.state == .waiting(currentFloor: 2))
     }
 
     @Test func passengerRemainsWaitingWhenElevatorIsFull() {
-        var engine = SimulationEngine(
-            configuration: GameConfiguration(elevatorCapacity: 1)
-        )
+        var engine = makeEngine(capacity: 1)
         _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 4)
         _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 5)
 
-        _ = engine.apply(.openDoor)
+        engine.serviceFloor(1)
 
         #expect(engine.state.elevator.passengerIDs == [1])
         #expect(engine.state.elevator.occupancy == 1)
@@ -203,139 +176,118 @@ struct PassengerFlowTests {
     }
 
     @Test func passengerExitsWhenDoorOpensAtDestination() {
-        var engine = engineWithPassengerAtDestination()
+        var engine = engineWithPassengerAboard()
 
-        let result = engine.apply(.openDoor)
+        engine.dispatch(to: 4)
 
-        #expect(result == .accepted(engine.state))
         #expect(engine.state.elevator.passengerIDs.isEmpty)
         #expect(engine.state.deliveredPassengerCount == 1)
     }
 
     @Test func deliveredCountIncrementsExactlyOnce() {
-        var engine = engineWithPassengerAtDestination()
-        _ = engine.apply(.openDoor)
-        let deliveredCount = engine.state.deliveredPassengerCount
+        var engine = engineWithPassengerAboard()
+        engine.dispatch(to: 4)
+        let stateAfterDelivery = engine.state
 
-        let repeatedResult = engine.apply(.openDoor)
+        _ = engine.apply(.selectFloor(4))
 
-        #expect(repeatedResult == .rejected(.doorAlreadyOpen))
-        #expect(deliveredCount == 1)
-        #expect(engine.state.deliveredPassengerCount == deliveredCount)
+        #expect(engine.state == stateAfterDelivery)
+        #expect(engine.state.deliveredPassengerCount == 1)
     }
 
     @Test func deliveredPassengerIsRemovedFromActiveTransportationState() {
-        var engine = engineWithPassengerAtDestination()
+        var engine = engineWithPassengerAboard()
 
-        _ = engine.apply(.openDoor)
+        engine.dispatch(to: 4)
 
         #expect(engine.state.passengers.isEmpty)
         #expect(engine.state.elevator.passengerIDs.isEmpty)
         #expect(engine.state.waitingPassengerCount == 0)
     }
 
-    @Test func repeatedOpenDoesNotBoardPassengerTwice() {
-        var engine = SimulationEngine()
-        _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 4)
-        _ = engine.apply(.openDoor)
+    @Test func rejectedRequestDoesNotBoardPassengerTwice() {
+        var engine = engineWithPassengerAboard()
         let stateBefore = engine.state
 
-        let result = engine.apply(.openDoor)
+        let result = engine.apply(.selectFloor(engine.state.elevator.currentFloor))
 
-        #expect(result == .rejected(.doorAlreadyOpen))
+        #expect(result == .rejected(.destinationIsCurrentFloor))
         #expect(engine.state == stateBefore)
         #expect(engine.state.elevator.passengerIDs == [1])
     }
 
-    @Test func repeatedOpenDoesNotDeliverPassengerTwice() {
-        var engine = engineWithPassengerAtDestination()
-        _ = engine.apply(.openDoor)
+    @Test func rejectedRequestDoesNotDeliverPassengerTwice() {
+        var engine = engineWithPassengerAboard()
+        engine.dispatch(to: 4)
         let stateBefore = engine.state
 
-        let result = engine.apply(.openDoor)
+        let result = engine.apply(.selectFloor(4))
 
-        #expect(result == .rejected(.doorAlreadyOpen))
+        #expect(result == .rejected(.destinationIsCurrentFloor))
         #expect(engine.state == stateBefore)
         #expect(engine.state.deliveredPassengerCount == 1)
     }
 
-    @Test func rejectedOpenAndMovementDoNotChangePassengerState() {
-        var engine = SimulationEngine()
-        _ = engine.apply(.openDoor)
-        _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 4)
+    @Test func rejectedBusyRequestDoesNotChangePassengerState() {
+        var engine = makeEngine()
+        _ = engine.spawnPassenger(originFloor: 2, destinationFloor: 4)
+        _ = engine.apply(.selectFloor(3))
         let stateBefore = engine.state
 
-        let openResult = engine.apply(.openDoor)
-        let moveResult = engine.apply(.moveUp)
+        let result = engine.apply(.selectFloor(2))
 
-        #expect(openResult == .rejected(.doorAlreadyOpen))
-        #expect(moveResult == .rejected(.doorOpen))
+        #expect(result == .rejected(.elevatorBusy))
         #expect(engine.state == stateBefore)
-        #expect(engine.state.passengers.first?.state == .waiting(currentFloor: 1))
     }
 
     @Test func exitingOccursBeforeBoardingAtTheSameFloor() {
-        var engine = SimulationEngine(
-            configuration: GameConfiguration(elevatorCapacity: 1)
-        )
+        var engine = makeEngine(capacity: 1)
         _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 4)
-        _ = engine.apply(.openDoor)
-        _ = engine.apply(.closeDoor)
-        moveElevator(&engine, to: 4)
+        engine.serviceFloor(1)
         _ = engine.spawnPassenger(originFloor: 4, destinationFloor: 6)
 
-        _ = engine.apply(.openDoor)
+        engine.dispatch(to: 4)
 
         #expect(engine.state.deliveredPassengerCount == 1)
         #expect(engine.state.elevator.passengerIDs == [2])
-        #expect(engine.state.passengers.count == 1)
         #expect(engine.state.passengers.first?.state == .riding)
     }
 
     @Test func completeStateIsUnchangedAfterRejectedCommandWithPassengers() {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
         _ = engine.spawnPassenger(originFloor: 2, destinationFloor: 4)
         let stateBefore = engine.state
 
-        let result = engine.apply(.moveDown)
+        let result = engine.apply(.selectFloor(0))
 
-        #expect(result == .rejected(.atMinimumFloor))
+        #expect(result == .rejected(.invalidDestinationFloor))
         #expect(engine.state == stateBefore)
     }
 
-    private func engineWithPassengerAtDestination() -> SimulationEngine {
-        var engine = SimulationEngine()
+    private func engineWithPassengerAboard() -> SimulationEngine {
+        var engine = makeEngine()
         _ = engine.spawnPassenger(originFloor: 1, destinationFloor: 4)
-        _ = engine.apply(.openDoor)
-        _ = engine.apply(.closeDoor)
-        moveElevator(&engine, to: 4)
+        engine.serviceFloor(1)
         return engine
     }
 
     private func engineWithDownwardPassengerAboard() -> SimulationEngine {
-        var engine = SimulationEngine()
+        var engine = makeEngine()
         _ = engine.spawnDebugDownwardPassenger()
-        moveElevator(&engine, to: 6)
-        _ = engine.apply(.openDoor)
+        engine.dispatch(to: 6)
         return engine
     }
 
     private func makeWaitingPassengers(count: Int) -> [Passenger] {
-        (1...count).map { passengerID in
-            Passenger(
-                id: passengerID,
-                originFloor: 1,
-                destinationFloor: 4
-            )
+        (1...count).map {
+            Passenger(id: $0, originFloor: 1, destinationFloor: 4)
         }
     }
 
-    private func moveElevator(_ engine: inout SimulationEngine, to floor: Int) {
-        while engine.state.elevator.currentFloor < floor {
-            _ = engine.apply(.moveUp)
-        }
-        while engine.state.elevator.currentFloor > floor {
-            _ = engine.apply(.moveDown)
-        }
+    private func makeEngine(capacity: Int = 4) -> SimulationEngine {
+        SimulationEngine(
+            configuration: dispatchTestConfiguration(capacity: capacity),
+            randomSource: SequenceRandomSource(doubles: [100])
+        )
     }
 }

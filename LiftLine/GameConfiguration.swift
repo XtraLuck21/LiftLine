@@ -14,6 +14,10 @@ struct GameConfiguration: Equatable {
     let minimumPassengerSpawnInterval: Double
     let maximumPassengerSpawnInterval: Double
     let maximumDeltaTime: Double
+    let elevatorMovementDurationPerFloor: Double
+    let doorOpeningDuration: Double
+    let doorOpenDuration: Double
+    let doorClosingDuration: Double
 
     static let standard = GameConfiguration()
     static let debugPassengerOriginFloor = 1
@@ -31,7 +35,11 @@ struct GameConfiguration: Equatable {
         simulationUpdatesPerSecond: Double = 10,
         minimumPassengerSpawnInterval: Double = 3,
         maximumPassengerSpawnInterval: Double = 6,
-        maximumDeltaTime: Double = 0.25
+        maximumDeltaTime: Double = 0.25,
+        elevatorMovementDurationPerFloor: Double = 1,
+        doorOpeningDuration: Double = 1,
+        doorOpenDuration: Double = 1,
+        doorClosingDuration: Double = 1
     ) {
         precondition(minimumFloor < maximumFloor)
         precondition((minimumFloor...maximumFloor).contains(initialElevatorFloor))
@@ -40,6 +48,10 @@ struct GameConfiguration: Equatable {
         precondition(minimumPassengerSpawnInterval > 0)
         precondition(minimumPassengerSpawnInterval <= maximumPassengerSpawnInterval)
         precondition(maximumDeltaTime > 0)
+        precondition(elevatorMovementDurationPerFloor > 0)
+        precondition(doorOpeningDuration > 0)
+        precondition(doorOpenDuration > 0)
+        precondition(doorClosingDuration > 0)
 
         self.minimumFloor = minimumFloor
         self.maximumFloor = maximumFloor
@@ -51,5 +63,9 @@ struct GameConfiguration: Equatable {
         self.minimumPassengerSpawnInterval = minimumPassengerSpawnInterval
         self.maximumPassengerSpawnInterval = maximumPassengerSpawnInterval
         self.maximumDeltaTime = maximumDeltaTime
+        self.elevatorMovementDurationPerFloor = elevatorMovementDurationPerFloor
+        self.doorOpeningDuration = doorOpeningDuration
+        self.doorOpenDuration = doorOpenDuration
+        self.doorClosingDuration = doorClosingDuration
     }
 }

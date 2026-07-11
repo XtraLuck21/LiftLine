@@ -5,13 +5,18 @@
 
 enum DoorState: Equatable {
     case closed
+    case opening
     case open
+    case closing
 }
 
 enum ElevatorMotionState: Equatable {
     case idle
     case movingUp
     case movingDown
+    case openingDoor
+    case doorOpen
+    case closingDoor
 }
 
 enum SimulationRunState: Equatable {
@@ -38,6 +43,8 @@ struct ElevatorState: Equatable {
     var currentFloor: Int
     var doorState: DoorState
     var motionState: ElevatorMotionState
+    var targetFloor: Int?
+    var timeUntilNextTransition: Double?
     let capacity: Int
     var passengerIDs: [Passenger.ID]
 
@@ -49,6 +56,8 @@ struct ElevatorState: Equatable {
         currentFloor: Int,
         doorState: DoorState,
         motionState: ElevatorMotionState,
+        targetFloor: Int? = nil,
+        timeUntilNextTransition: Double? = nil,
         capacity: Int,
         passengerIDs: [Passenger.ID] = []
     ) {
@@ -56,6 +65,8 @@ struct ElevatorState: Equatable {
         self.currentFloor = currentFloor
         self.doorState = doorState
         self.motionState = motionState
+        self.targetFloor = targetFloor
+        self.timeUntilNextTransition = timeUntilNextTransition
         self.capacity = capacity
         self.passengerIDs = passengerIDs
     }

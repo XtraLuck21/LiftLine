@@ -1,104 +1,102 @@
 # Architecture and Product Decisions
 
-## DEC-001: iPhone-First
+## DEC-001: iPhone-First Portrait Interface
 
 Status: Accepted
 
-LiftLine will initially support iPhone portrait layout only.
+LiftLine targets iPhone portrait layouts. The building and elevator naturally
+fit a vertical screen, and the limited platform scope keeps layout and testing
+focused.
 
-Reason:
-
-The building and elevator layout naturally fits a vertical phone screen. Limiting the first version to iPhone reduces layout and testing complexity.
-
-## DEC-002: SwiftUI Before SpriteKit
+## DEC-002: SwiftUI Rendering
 
 Status: Accepted
 
-The initial implementation will use SwiftUI views and animations.
-
-Reason:
-
-The MVP contains floors, lines, numbers, passenger symbols, and one elevator. SwiftUI is sufficient for this scope.
-
-Reconsider when:
-
-- Passenger count becomes large
-- Animation performance becomes difficult to maintain
-- Camera movement is required
-- Particle effects become important
-- Scene rendering becomes too complex for SwiftUI
+The interface uses SwiftUI Views and animations. The current floors, symbols,
+HUD, controls, and single elevator do not require SpriteKit.
 
 ## DEC-003: Simulation Independent from UI
 
 Status: Accepted
 
-Gameplay rules will live in a pure Swift simulation layer.
+Gameplay rules live in a pure Swift simulation layer. Core behavior must be
+testable without SwiftUI, animation timing, View lifecycle, or simulator timing.
 
-Reason:
-
-The simulation must be testable without depending on SwiftUI, animations, view lifecycle, or simulator timing.
-
-## DEC-004: No Persistence During Early Development
+## DEC-004: Persistence Deferred
 
 Status: Accepted
 
-SwiftData will not be added until the simulation, passenger flow, and scoring systems are stable.
-
-Reason:
-
-Persistence should not increase complexity during early gameplay development.
+The current game state is transient. SwiftData and other persistence mechanisms
+remain deferred until persistence is introduced as an explicit milestone.
 
 ## DEC-005: Manual Elevator Controls First
 
-Status: Accepted
+Status: Superseded by DEC-010
 
-The first playable version will use four controls:
-
-- Up
-- Down
-- Open
-- Close
-
-Reason:
-
-Manual controls validate the basic mechanical interaction before automatic routing or multi-elevator dispatch is introduced.
+Early milestones used UP, DOWN, OPEN, and CLOSE controls to validate movement,
+doors, and passenger exchange. Step 6A removed those player controls in favor
+of destination-floor selection.
 
 ## DEC-006: No Third-Party Dependencies
 
 Status: Accepted
 
-The MVP will use Apple frameworks only.
-
-Reason:
-
-Swift, SwiftUI, and Swift Testing provide everything required for the initial version.
+The current implementation uses Apple frameworks, Swift, SwiftUI, Observation,
+XCTest, and Swift Testing. Additional dependencies require explicit approval.
 
 ## DEC-007: One Authoritative Game State
 
 Status: Accepted
 
-The application will maintain one authoritative `GameState`.
-
-Reason:
-
-The UI and simulation must not maintain separate versions of elevator, passenger, or score data.
+`GameState` is the sole authority for elevator, passenger, timing, and delivery
+state. The ViewModel forwards input and exposes engine state; Views do not keep
+parallel gameplay state.
 
 ## DEC-008: Animation Does Not Control Game Logic
 
 Status: Accepted
 
-Animations will visualize state changes but will not define gameplay state.
+SwiftUI animation visualizes elevator and door state. Simulation transitions
+remain correct if animation is interrupted, delayed, or disabled.
 
-Reason:
-
-Game logic must remain correct even when animations are interrupted, disabled, or delayed.
-
-## DEC-009: Deterministic Testing
+## DEC-009: Deterministic Simulation Testing
 
 Status: Accepted
 
-Random passenger generation will use an injectable random source.
+Passenger generation uses an injectable `RandomSource`, and elapsed behavior is
+advanced with explicit delta time. Tests can reproduce random sequences and
+timed state transitions without depending on wall-clock timing.
 
-Reason:
+## DEC-010: Player as Single-Elevator Dispatcher
 
-Tests must be able to reproduce the same passenger sequences and simulation results.
+Status: Accepted
+
+The player selects a destination floor. `SimulationEngine` controls movement,
+arrival, door operation, and passenger exchange. Manual movement and door
+commands are not part of the current player interface.
+
+## DEC-011: One Active Target Without Intermediate Stops
+
+Status: Accepted
+
+The elevator accepts a destination only while idle. It ignores waiting
+passengers on intermediate floors, services only the selected target, and
+remains there after completing the door cycle. Destination queues, hall calls,
+and service direction are not implemented.
+
+## DEC-012: Elevator Operation Uses Simulation Time
+
+Status: Accepted
+
+Movement per floor and opening, open-hold, and closing phases use centralized,
+configurable durations. `SimulationEngine.advance(by:)` drives these phases
+alongside passenger spawning and waiting-time accumulation. Animation duration
+is never the source of gameplay truth.
+
+## DEC-013: Passenger Exchange at Fully Open Doors
+
+Status: Accepted
+
+Passenger exchange is an instantaneous simulation transition when the door
+becomes fully open. Destination passengers exit before waiting passengers board,
+and elevator capacity remains authoritative.

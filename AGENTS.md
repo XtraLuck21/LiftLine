@@ -2,10 +2,13 @@
 
 ## Project Scope
 
-LiftLine is an iPhone-first elevator transportation and dispatch game.
+LiftLine is an iPhone-first, portrait SwiftUI elevator dispatch game. The
+player acts as a dispatcher for one elevator by selecting its target floor.
+The simulation controls movement, arrival, doors, and passenger exchange.
 
-The initial product is a portrait SwiftUI app in which the player manually
-operates one elevator and transports simple passenger symbols between floors.
+The current implementation supports floors 1 through 8, one elevator with a
+capacity of four, automatic passenger generation, and one active elevator
+target at a time.
 
 ## Current Development Principles
 
@@ -19,53 +22,69 @@ operates one elevator and transports simple passenger symbols between floors.
 
 ## Architecture
 
-- Keep core simulation logic independent from SwiftUI.
-- Core simulation files must not import SwiftUI.
-- Views render state and send commands; Views do not contain game rules.
-- Maintain one authoritative GameState.
+- Maintain one authoritative `GameState`.
+- Keep `SimulationEngine` and all core simulation types independent from SwiftUI.
+- Route player input through `GameViewModel` to `SimulationEngine`.
+- Views render state and send destination commands; Views do not contain game rules.
 - Prefer pure Swift value types for simulation models.
+- Advance movement, doors, spawning, and waiting time through simulation delta time.
 - Keep animation separate from simulation truth.
-- Do not use animation completion callbacks as the source of gameplay state.
+- Do not use animation completion callbacks as gameplay events.
 - Use deterministic or injectable randomness for tests.
-- Centralize configurable gameplay constants.
+- Centralize configurable gameplay and timing constants.
+- Rejected commands must leave the complete game state unchanged.
+
+## Current Gameplay Model
+
+The player selects a destination floor. The elevator then autonomously:
+
+1. Moves one floor at a time toward the target.
+2. Ignores intermediate waiting floors.
+3. Opens its doors at the target.
+4. Exits passengers before boarding waiting passengers.
+5. Closes its doors and returns to idle at the final floor.
+
+Only one destination may be active. Requests for the current floor or while
+the elevator is busy are rejected without mutation.
 
 ## Technology Constraints
 
-- Platform: iPhone.
+- Platform: iPhone, portrait orientation.
+- Deployment target: iOS 17.6.
 - Interface: SwiftUI.
-- Language: Swift.
+- Language: Swift 5 mode with the current Xcode toolchain.
 - Unit testing: Swift Testing.
 - No third-party dependencies without explicit approval.
-- Do not add SwiftData until the persistence milestone.
-- Do not add SpriteKit until explicitly requested.
-- Do not add a backend, network layer, analytics, login, ads, or in-app purchases.
-- Do not add macOS or iPad-specific support during the initial milestones.
+- No SwiftData until the persistence milestone.
+- No SpriteKit unless explicitly requested.
+- No backend, network layer, analytics, login, ads, or in-app purchases.
+- No macOS or iPad-specific product support during the initial milestones.
 
 ## Testing
 
-- Add tests for new core gameplay rules.
-- Invalid commands must not mutate state.
-- Run the relevant build and test commands after implementation.
+- Add focused tests for new core gameplay rules.
+- Cover deterministic timing and random behavior where applicable.
+- Verify that invalid commands do not mutate state.
+- Run relevant builds and the complete test suite after implementation.
 - Report all test and build results honestly.
-- Do not claim success without actually running the available checks.
 - Preserve existing tests unless a documented requirement changes.
 
 ## Git and Repository Hygiene
 
-- Do not commit generated build artifacts.
+- Do not commit generated build artifacts or DerivedData.
 - Do not modify user-specific Xcode state.
-- Do not commit DerivedData.
 - Do not create commits unless explicitly asked.
-- Keep file names and directory names clear and consistent.
+- Keep file and directory names clear and consistent.
 - Avoid large formatting-only changes.
 
 ## Current Milestone Boundary
 
-Until explicitly instructed otherwise:
+Until explicitly requested, do not implement:
 
-- Do not implement persistence.
-- Do not implement automatic elevator scheduling.
-- Do not implement multiple elevators.
-- Do not implement progression or upgrades.
-- Do not implement offline simulation.
-- Do not implement audio or haptics.
+- Hall calls or passenger-generated floor requests.
+- Destination queues or multiple simultaneous targets.
+- Elevator service direction or direction-aware boarding.
+- Multiple elevators.
+- Scoring, levels, progression, upgrades, or passenger impatience.
+- Passenger abandonment.
+- Persistence, offline simulation, audio, or haptics.

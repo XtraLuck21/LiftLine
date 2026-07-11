@@ -2,171 +2,147 @@
 
 ## 1. Product Definition
 
-LiftLine is a minimalist iPhone elevator transportation game.
+LiftLine is a minimalist, iPhone-first elevator dispatch game. Passengers
+appear on floors with visible destinations. The player acts as a dispatcher by
+selecting the next target floor for one elevator.
 
-Passengers appear as simple dots or geometric symbols on different floors.
-Each passenger has a destination floor. The player operates an elevator,
-collects waiting passengers, and delivers them to their destinations.
+The simulation, rather than the player, controls movement, arrival, doors, and
+passenger exchange. The experience is intentionally focused on operating one
+small transportation system rather than managing a business simulation.
 
-The first version should feel like operating a small digital machine rather
-than managing a large business simulation.
+## 2. Current Core Loop
 
-## 2. Initial Core Loop
+1. Passengers appear automatically on floors 1 through 8.
+2. Each waiting passenger displays a destination floor.
+3. The player selects one target floor while the elevator is idle.
+4. The elevator moves one floor at a time to that target.
+5. Intermediate floors are passed without stopping.
+6. At the target, the elevator opens its doors automatically.
+7. Destination passengers exit before eligible waiting passengers board.
+8. The doors close automatically and the elevator becomes idle at that floor.
+9. The player selects the next target.
 
-1. A passenger appears on a floor.
-2. The passenger displays a destination floor.
-3. The player moves the elevator to the passenger's floor.
-4. The player opens the door.
-5. Eligible passengers board automatically.
-6. The player moves to destination floors.
-7. The player opens the door.
-8. Matching passengers exit automatically.
-9. Delivered passenger count and score increase.
+## 3. Current Product Scope
 
-## 3. MVP Scope
+- iPhone, portrait orientation.
+- SwiftUI interface and pure Swift simulation core.
+- Floors 1 through 8.
+- One elevator with capacity four.
+- One active player-selected target.
+- Automatic movement and door lifecycle.
+- Automatic passenger generation.
+- Waiting, riding, and delivered passenger states.
+- Delivered count, waiting count, average waiting time, and elevator load.
+- Deterministic random and simulation-time testing.
+- No network or third-party dependencies.
 
-- iPhone only
-- Portrait orientation
-- SwiftUI
-- Floors 1 through 8
-- One elevator
-- Elevator capacity of 4
-- Manual controls:
-  - Up
-  - Down
-  - Open
-  - Close
-- Simple passenger symbols
-- Automatic boarding and exiting
-- Delivered count
-- Waiting count
-- Average waiting time
-- No network
-- No third-party dependencies
+## 4. Architecture
 
-## 4. Explicit Non-Goals for Early Milestones
+The application uses one authoritative `GameState`.
 
-- Multiple elevators
-- Automatic dispatch
-- Currency or shops
-- Upgrade trees
-- Offline rewards
-- Backend
-- Cloud sync
-- Accounts
-- Ads
-- In-app purchases
-- SpriteKit
-- SwiftData
-- Detailed character graphics
+```text
+User input
+  -> GameViewModel
+  -> SimulationEngine
+  -> GameState
+  -> SwiftUI rendering
+```
 
-## 5. Engineering Principles
+- `SimulationEngine` validates commands and owns explicit state transitions.
+- SwiftUI Views send floor selections and render authoritative state.
+- Core simulation files do not import SwiftUI.
+- Simulation delta time drives movement, doors, spawning, and waiting time.
+- Animation never determines gameplay state.
+- `RandomSource` is injectable for deterministic tests.
+- Invalid or rejected commands leave the complete state unchanged.
 
-- Simulation logic and interface must be separated.
-- SwiftUI Views must not own gameplay rules.
-- The app must have one authoritative GameState.
-- Commands express player intent.
-- The simulation engine validates commands and changes state.
-- Invalid commands leave state unchanged.
-- Animation visualizes state changes but does not define simulation truth.
-- Random passenger generation must be testable and reproducible.
+## 5. Current Rules
 
-## 6. Core Rules
+1. A destination is accepted only while the elevator is idle and running.
+2. Requests for the current floor, invalid floors, or a busy elevator are rejected.
+3. Only one target may be active.
+4. The elevator advances exactly one floor per configured movement interval.
+5. The elevator stops only at the selected target.
+6. Opening, open-hold, and closing phases use configured simulation durations.
+7. Passenger exchange occurs once when the door becomes fully open.
+8. Exiting occurs before boarding.
+9. Elevator occupancy cannot exceed capacity.
+10. Passenger origins and destinations must differ.
+11. Waiting time accumulates only while a passenger is waiting.
+12. Paused simulation time does not advance.
+13. The elevator remains at its final floor after completing service.
 
-1. The elevator cannot move while its door is open.
-2. The elevator cannot move outside the building floor range.
-3. The door can open only while aligned with a floor.
-4. Elevator occupancy cannot exceed capacity.
-5. Passenger origin and destination floors must differ.
-6. A passenger boards only from the passenger's current floor.
-7. A passenger exits only at the destination floor.
-8. A passenger cannot be both waiting and inside the elevator.
-9. A delivered passenger can be scored only once.
-10. Paused simulation time does not advance.
-
-## 7. Development Milestones
-
-### Step 0: Project Baseline
-
-- Create and run the SwiftUI project.
-- Confirm simulator build succeeds.
-- Confirm test target succeeds.
-- Initialize Git.
-- Add project documentation.
+## 6. Completed Milestones
 
 ### Step 1: Static Interface
 
-- Display floors 1 through 8.
-- Display one elevator shaft.
-- Display an elevator car at floor 1.
-- Display placeholder passengers.
-- Display a top HUD.
-- Display UP, DOWN, OPEN, and CLOSE controls.
-- Buttons do not yet change gameplay state.
+- Added the portrait SwiftUI building, shaft, elevator, passenger placeholders,
+  HUD, and initial controls.
 
-### Step 2: Pure Swift Elevator Core
+### Step 2: Pure Swift Simulation Core
 
-- Add GameState.
-- Add BuildingState.
-- Add ElevatorState.
-- Add DoorState.
-- Add PlayerCommand.
-- Add SimulationEngine.
-- Implement movement and door validation.
-- Add Swift Testing coverage.
-- Do not connect the engine to the UI yet.
+- Added `GameState`, `BuildingState`, `ElevatorState`, `PlayerCommand`,
+  `SimulationEngine`, and deterministic command handling.
+- Established complete-state immutability for rejected commands.
 
-### Step 3: Connect Interface and Core
+### Step 3: Interface and Core Integration
 
-- Add a GameViewModel.
-- Send player commands to the simulation engine.
-- Render elevator floor and door state.
-- Add basic SwiftUI movement animation.
+- Added `GameViewModel`, command forwarding, state-driven rendering, HUD
+  updates, and SwiftUI animation.
 
-### Step 4: Passenger Flow
+### Step 4: Passenger Lifecycle
 
-- Add Passenger.
-- Add passenger lifecycle states.
-- Add manual debug passenger spawning.
-- Implement boarding.
-- Implement capacity.
-- Implement exiting and delivery.
+- Added `Passenger` with waiting, riding, and delivered states.
+- Added deterministic debug spawning, capacity enforcement, boarding, delivery,
+  and exit-before-board behavior.
 
-### Step 5: Automatic Passenger Generation
+### Step 4.1: Waiting Passenger Visualization
 
-- Add a game loop.
-- Add injectable random generation.
-- Track waiting time.
-- Show waiting and delivered statistics.
+- Limited individually rendered waiting passengers per floor.
+- Added `+N` overflow display without removing passengers from `GameState`.
+- Added the deterministic debug route from floor 6 to floor 2.
 
-### Step 6: Scoring and Pressure
+### Step 5: Autonomous Simulation Timeline
 
-- Add score.
-- Add average wait.
-- Add efficiency rating.
-- Add passenger impatience behavior.
+- Added automatic passenger generation and injectable `RandomSource`.
+- Added deterministic random coverage, delta-time advancement, waiting-time
+  accumulation, and pause/resume behavior.
 
-### Step 7: Progression
+### Step 5.1: Elevator Passenger Visualization
 
-- Add basic floor unlock progression.
-- Keep only one persistent progression metric initially.
+- Added `ElevatorPassengerManifest` derived from authoritative state.
+- Added riding-passenger destinations inside the car and load accessibility information.
 
-### Step 8: Persistence
+### Step 6A: Single Elevator Autonomous Dispatch
 
-- Add SwiftData.
-- Store stable long-term progression.
-- Do not persist transient animation state.
+- Replaced manual movement and door controls with floor selection.
+- Added target-floor state and moving-up/moving-down phases.
+- Added timed automatic movement, arrival, opening, open-hold, and closing phases.
+- Added automatic passenger exchange at fully open doors.
+- Established single-target, no-intermediate-stop behavior.
+- Kept the elevator at its final floor after service completes.
 
-### Step 9: Polish
+## 7. Future Roadmap
 
-- Add haptics.
-- Add sound.
-- Add visual feedback.
-- Improve accessibility.
+The following systems are not implemented:
 
-### Step 10: Dispatch Expansion
+- Hall calls and passenger-generated floor requests.
+- Elevator service direction and direction-aware boarding.
+- Destination queues and multiple simultaneous targets.
+- Multiple elevators.
+- Scoring and level systems.
+- Passenger impatience and abandonment.
+- Progression and persistence.
 
-- Add floor request queues.
-- Add automatic movement.
-- Add a second elevator.
-- Add traffic patterns and dispatch decisions.
+Future work must be introduced as explicit milestones and must preserve the
+authoritative-state, deterministic-simulation architecture.
+
+## 8. Technical Constraints
+
+- Swift and SwiftUI on iPhone.
+- iOS 17.6 deployment target and Swift 5 language mode.
+- Portrait-first interface.
+- Swift Testing for simulation coverage.
+- Apple frameworks only unless a dependency is explicitly approved.
+- No SwiftData, SpriteKit, backend, networking, analytics, accounts, ads, or
+  in-app purchases in the current implementation.

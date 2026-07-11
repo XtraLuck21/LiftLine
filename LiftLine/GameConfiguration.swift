@@ -36,7 +36,7 @@ struct GameConfiguration: Equatable {
         minimumPassengerSpawnInterval: Double = 3,
         maximumPassengerSpawnInterval: Double = 6,
         maximumDeltaTime: Double = 0.25,
-        elevatorMovementDurationPerFloor: Double = 1,
+        elevatorMovementDurationPerFloor: Double = 0.5,
         doorOpeningDuration: Double = 1,
         doorOpenDuration: Double = 1,
         doorClosingDuration: Double = 1
